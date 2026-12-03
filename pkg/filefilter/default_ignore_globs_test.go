@@ -3,6 +3,7 @@ package filefilter
 
 import (
 	"context"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -22,6 +23,7 @@ func TestDefaultIgnoreGlobsMergedParity(t *testing.T) {
 		"Cargo.lock",         // previously service-only
 		"bun.lock",           // previously service-only
 		"*.tif",              // previously service-only (CLI had *.tiff only)
+		"**/_CodeSignature/CodeResources",
 	}
 	for _, pattern := range required {
 		if !slices.Contains(rules, pattern) {
@@ -73,6 +75,47 @@ func TestDefaultIgnoreGlobsFilterServiceOnlyPatterns(t *testing.T) {
 	for _, blocked := range []string{"Cargo.lock", "secret.exe", "photo.webp", "LICENSE"} {
 		if slices.Contains(results, blocked) {
 			t.Errorf("expected %s to be ignored by default globs, got %v", blocked, results)
+		}
+	}
+}
+
+func TestDefaultIgnoreGlobsExcludeCodeSignatureResources(t *testing.T) {
+	rootDir := setupTempDir(t, map[string]string{
+		"app.go":                       "package main\n",
+		"_CodeSignature/CodeResources": "plist",
+		"_CodeSignature/other.txt":     "keep",
+		"MyApp.app/Contents/_CodeSignature/CodeResources": "plist",
+		"CodeResources":        "keep",
+		"nested/CodeResources": "keep",
+	})
+
+	t.Chdir(rootDir)
+
+	logger := zerolog.Nop()
+	stream := streamAllowedFiles(
+		context.Background(),
+		[]string{"."},
+		nil,
+		getCustomGlobIgnoreRules(),
+		getTestInvocationContext(t),
+		&logger,
+	)
+	var results []string
+	for p := range stream {
+		results = append(results, filepath.ToSlash(p))
+	}
+
+	for _, blocked := range []string{
+		"_CodeSignature/CodeResources",
+		"MyApp.app/Contents/_CodeSignature/CodeResources",
+	} {
+		if slices.Contains(results, blocked) {
+			t.Errorf("expected %s to be ignored by default globs, got %v", blocked, results)
+		}
+	}
+	for _, kept := range []string{"app.go", "_CodeSignature/other.txt", "CodeResources", "nested/CodeResources"} {
+		if !slices.Contains(results, kept) {
+			t.Errorf("expected %s to be kept, got %v", kept, results)
 		}
 	}
 }
