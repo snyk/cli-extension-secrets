@@ -78,14 +78,16 @@ func TestDefaultIgnoreGlobsFilterServiceOnlyPatterns(t *testing.T) {
 	}
 }
 
-func TestDefaultIgnoreGlobsExcludeCodeSignatureResources(t *testing.T) {
+func TestDefaultIgnoreGlobsExcludeCodeSignatureDirs(t *testing.T) {
 	rootDir := setupTempDir(t, map[string]string{
-		"app.go":                       "package main\n",
-		"_CodeSignature/CodeResources": "plist",
-		"_CodeSignature/other.txt":     "keep",
+		"app.go":                                          "package main\n",
+		"_CodeSignature/CodeResources":                    "plist",
+		"_CodeSignature/other.txt":                        "plist",
+		"myapp/dir1/dir2/_CodeSignature/CodeResources":    "plist",
 		"MyApp.app/Contents/_CodeSignature/CodeResources": "plist",
-		"CodeResources":        "keep",
-		"nested/CodeResources": "keep",
+		"CodeResources":                                   "keep",
+		"nested/CodeResources":                            "keep",
+		"_CodeSignatureX/CodeResources":                   "keep",
 	})
 
 	t.Chdir(rootDir)
@@ -106,13 +108,15 @@ func TestDefaultIgnoreGlobsExcludeCodeSignatureResources(t *testing.T) {
 
 	for _, blocked := range []string{
 		"_CodeSignature/CodeResources",
+		"_CodeSignature/other.txt",
+		"myapp/dir1/dir2/_CodeSignature/CodeResources",
 		"MyApp.app/Contents/_CodeSignature/CodeResources",
 	} {
 		if slices.Contains(results, blocked) {
 			t.Errorf("expected %s to be ignored by default globs, got %v", blocked, results)
 		}
 	}
-	for _, kept := range []string{"app.go", "_CodeSignature/other.txt", "CodeResources", "nested/CodeResources"} {
+	for _, kept := range []string{"app.go", "CodeResources", "nested/CodeResources", "_CodeSignatureX/CodeResources"} {
 		if !slices.Contains(results, kept) {
 			t.Errorf("expected %s to be kept, got %v", kept, results)
 		}
