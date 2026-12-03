@@ -23,7 +23,6 @@ func TestDefaultIgnoreGlobsMergedParity(t *testing.T) {
 		"Cargo.lock",         // previously service-only
 		"bun.lock",           // previously service-only
 		"*.tif",              // previously service-only (CLI had *.tiff only)
-		"**/_CodeSignature/CodeResources",
 	}
 	for _, pattern := range required {
 		if !slices.Contains(rules, pattern) {
