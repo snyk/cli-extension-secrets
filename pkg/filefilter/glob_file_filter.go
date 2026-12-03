@@ -79,6 +79,8 @@ var ignoreGenericFilesGlob = []string{
 	"gradlew.bat", "mvnw", "mvnw.cmd", ".mvn/wrapper/MavenWrapperDownloader.java",
 	// Terraform.
 	".terraform.lock.hcl",
+	// Code signature directories (macOS/iOS bundle signing manifests).
+	"_CodeSignature/",
 	// Git related.
 	".git/", ".gitleaks/", gitIgnoreFile, "gitleaks.toml", ".gitleaksignore", ".betterleaksignore", "LICENSE",
 }
