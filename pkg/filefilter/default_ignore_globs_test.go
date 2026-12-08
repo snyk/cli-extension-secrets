@@ -122,3 +122,40 @@ func TestDefaultIgnoreGlobsExcludeCodeSignatureDirs(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultIgnoreGlobsExcludePpmAndLibFiles(t *testing.T) {
+	rootDir := setupTempDir(t, map[string]string{
+		"app.go":                   "package main\n",
+		"images/teapot.ppm":        "P6",
+		"lib/static/archive.lib":   "!<arch>",
+		"images/teapot.ppm.yaml":   "keep: true",
+		"lib/static/archive.lib.c": "int main() { return 0; }",
+	})
+
+	t.Chdir(rootDir)
+
+	logger := zerolog.Nop()
+	stream := streamAllowedFiles(
+		context.Background(),
+		[]string{"."},
+		nil,
+		getCustomGlobIgnoreRules(),
+		getTestInvocationContext(t),
+		&logger,
+	)
+	var results []string
+	for p := range stream {
+		results = append(results, filepath.ToSlash(p))
+	}
+
+	for _, blocked := range []string{"images/teapot.ppm", "lib/static/archive.lib"} {
+		if slices.Contains(results, blocked) {
+			t.Errorf("expected %s to be ignored by default globs, got %v", blocked, results)
+		}
+	}
+	for _, kept := range []string{"app.go", "images/teapot.ppm.yaml", "lib/static/archive.lib.c"} {
+		if !slices.Contains(results, kept) {
+			t.Errorf("expected %s to be kept, got %v", kept, results)
+		}
+	}
+}
