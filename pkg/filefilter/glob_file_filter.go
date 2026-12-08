@@ -17,7 +17,7 @@ var ignoredExtensionsGlob = []string{
 	"*.pxr", "*.xcf", "*.heic", "*.heif", "*.avif", "*.ai",
 	"*.cr2", "*.nef", "*.orf", "*.dwg", "*.dxf", "*.dcm",
 	"*.iff", "*.pbm", "*.pict", "*.pic", "*.pct", "*.pcx",
-	"*.raw", "*.tga",
+	"*.raw", "*.tga", "*.ppm",
 	// Audio/video.
 	"*.mp3", "*.wav", "*.aac", "*.flac", "*.ogg", "*.m4a",
 	"*.wma", "*.mp4", "*.mov", "*.avi", "*.mkv", "*.webm",
@@ -38,7 +38,7 @@ var ignoredExtensionsGlob = []string{
 	"*.war", "*.ear",
 	// Binaries. Update once we add support for scanning binaries.
 	"*.pdf", "*.epub", "*.mobi", "*.wasm", "*.exe", "*.dll",
-	"*.so", "*.dylib", "*.bin", "*.elf",
+	"*.so", "*.dylib", "*.bin", "*.elf", "*.lib",
 }
 
 // ignoreGenericFilesGlob lists specific file names and directories (lockfiles, vendored
