@@ -184,6 +184,7 @@ func (c *Command) filterAndUploadFiles(ctx context.Context, inputPath string) (s
 		ff.WithLogger(c.Logger),
 		ff.WithAnalytics(instrumentation),
 		ff.WithInvocationContext(ictx),
+		ff.WithProjectRoot(c.GitRootDir),
 	)
 	pathsChan := textFilesFilter.Filter(ctx, []string{inputPath})
 

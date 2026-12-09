@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -946,4 +947,43 @@ func expectFileFilter(mockIctx *mocks.MockInvocationContext, config ...configura
 			return utils.NewFileFilter(path, &logger, append([]utils.FileFilterOption{utils.WithConfig(cfg)}, options...)...)
 		},
 	).AnyTimes()
+}
+
+func TestCommand_filterAndUploadFiles_PassesGitRootDirAsProjectRoot(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".gitignore"), []byte("*.secret\n"), 0o600))
+	subDir := filepath.Join(root, "sub")
+	require.NoError(t, os.MkdirAll(subDir, 0o750))
+	secretFile := filepath.Join(subDir, "key.secret")
+	require.NoError(t, os.WriteFile(secretFile, []byte("value\n"), 0o600))
+
+	mockClients, _, cmd := setupTestCommand(t, ctrl)
+	cmd.GitRootDir = root
+
+	logger := zerolog.Nop()
+	mockIctx := mocks.NewMockInvocationContext(ctrl)
+	mockIctx.EXPECT().GetFileFilter(root, gomock.Any()).Times(1).DoAndReturn(
+		func(path string, options ...utils.FileFilterOption) *utils.FileFilter {
+			return utils.NewFileFilter(path, &logger, options...)
+		},
+	)
+	ctx := cmdctx.WithIctx(t.Context(), mockIctx)
+
+	var uploaded []string
+	mockUploadClient := mockClients.FileUpload.(*mockupload.MockClient)
+	mockUploadClient.EXPECT().CreateRevisionFromChan(gomock.Any(), gomock.Any(), subDir).DoAndReturn(
+		func(_ context.Context, paths <-chan string, _ string) (fileupload.UploadResult, error) {
+			for p := range paths {
+				uploaded = append(uploaded, p)
+			}
+			return fileupload.UploadResult{RevisionID: uuid.New()}, nil
+		},
+	)
+
+	_, err := cmd.filterAndUploadFiles(ctx, secretFile)
+	require.NoError(t, err)
+	assert.Empty(t, uploaded)
 }

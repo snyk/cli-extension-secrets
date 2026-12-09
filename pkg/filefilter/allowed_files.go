@@ -2,6 +2,7 @@ package filefilter
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,18 +13,23 @@ import (
 	"github.com/snyk/go-application-framework/pkg/workflow"
 )
 
+const logKeyPath = "path"
+
+// dotSnykSections are the .snyk exclude sections honored by this extension. The framework defaults to "global" and "code".
+var dotSnykSections = []utils.DotSnykExcludeSectionName{utils.DotSnykExcludeGlobal, utils.DotSnykExcludeSecrets}
+
 // streamAllowedFiles iterates over multiple input paths, applies rules from specific
 // ignore files (.gitignore) combined with rules from customGlobPatterns, and returns a single merged channel containing
 // only the file paths that are allowed (not ignored).
 func streamAllowedFiles(
 	ctx context.Context,
 	inputPaths []string,
+	projectRoot string,
 	ignoreFilenames []string,
 	customGlobPatterns []string,
 	invocationCtx workflow.InvocationContext,
 	logger *zerolog.Logger,
 ) chan string {
-	// Create the merged output channel
 	mergedFiles := make(chan string, 100)
 	var wg sync.WaitGroup
 
@@ -36,16 +42,16 @@ func streamAllowedFiles(
 				return
 			}
 
-			if absFile, ok := singleFileInput(rootPath, logger); ok {
-				allowed, err := isSingleFileAllowed(absFile, ignoreFilenames, customGlobPatterns, invocationCtx, logger)
+			cleanPath := filepath.Clean(rootPath)
+			if isSingleFileInput(cleanPath, logger) {
+				allowed, err := isSingleFileAllowed(cleanPath, projectRoot, ignoreFilenames, customGlobPatterns, invocationCtx, logger)
 				if err != nil {
-					// Log and skip this path, but don't crash the whole stream
-					logger.Error().Err(err).Str(logKeyPath, rootPath).Msg("failed to parse ignore rules, skipping path")
+					logger.Error().Err(err).Str(logKeyPath, cleanPath).Msg("failed to check if file is allowed, skipping path")
 					return
 				}
 				if allowed {
 					select {
-					case mergedFiles <- rootPath:
+					case mergedFiles <- cleanPath:
 					case <-ctx.Done():
 					}
 				}
@@ -110,58 +116,29 @@ func filterOptions() []utils.FileFilterOption {
 	}
 }
 
-// singleFileInput reports whether inputPath is an existing file and returns its absolute path.
-func singleFileInput(inputPath string, logger *zerolog.Logger) (absFile string, ok bool) {
-	info, err := os.Stat(inputPath)
+// isSingleFileInput reports whether inputPath is a non-directory entry (including symlinks).
+func isSingleFileInput(inputPath string, logger *zerolog.Logger) bool {
+	info, err := os.Lstat(inputPath)
 	if err != nil {
 		logger.Debug().Err(err).Str(logKeyPath, inputPath).Msg("could not stat input path, treating it as a directory")
-		return "", false
-	}
-	if info.IsDir() {
-		return "", false
+		return false
 	}
 
-	abs, err := filepath.Abs(inputPath)
-	if err != nil {
-		logger.Debug().Err(err).Str(logKeyPath, inputPath).Msg("could not resolve absolute path, treating it as a directory")
-		return "", false
-	}
-
-	return abs, true
+	return !info.IsDir()
 }
 
-// isSingleFileAllowed applies the ignore rules of every ancestor directory to a single file, without
-// walking any directory tree. The file is matched by its absolute path, as the rules are anchored to
-// the directory of their ignore file.
 func isSingleFileAllowed(
-	absFile string,
+	filePath string,
+	projectRoot string,
 	ignoreFilenames []string,
 	customGlobPatterns []string,
 	invocationCtx workflow.InvocationContext,
 	logger *zerolog.Logger,
 ) (bool, error) {
-	root, ignoreFilePaths := ancestorIgnoreFiles(filepath.Dir(absFile), ignoreFilenames)
-
-	foundRules, err := newRuleParser(invocationCtx, logger).parseFiles(ignoreFilePaths)
+	filter := newFileFilter(invocationCtx, projectRoot, logger, filterOptions()...)
+	allowed, err := filter.IsFileAllowed(filePath, ignoreFilenames, customGlobPatterns)
 	if err != nil {
-		return false, err
-	}
-
-	rules := make([]string, 0, len(customGlobPatterns)+len(foundRules)+1)
-	rules = append(rules, customGlobPatterns...)
-	rules = append(rules, defaultGitRule)
-	rules = append(rules, foundRules...)
-
-	filter := newFileFilter(invocationCtx, root, logger, filterOptions()...)
-
-	in := make(chan string, 1)
-	in <- absFile
-	close(in)
-
-	// Drain the stream so the filter's goroutines can finish.
-	allowed := false
-	for range filter.GetFilteredFiles(in, rules) {
-		allowed = true
+		return false, fmt.Errorf("failed to check if file is allowed: %w", err)
 	}
 
 	return allowed, nil

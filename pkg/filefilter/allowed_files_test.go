@@ -28,7 +28,6 @@ func getTestInvocationContext(t *testing.T) workflow.InvocationContext {
 
 	mockIctx := mocks.NewMockInvocationContext(gomock.NewController(t))
 	mockIctx.EXPECT().GetFileFilter(gomock.Any(), gomock.Any()).DoAndReturn(getFileFilterFunc(&logger, config)).AnyTimes()
-	mockIctx.EXPECT().GetConfiguration().Return(config).AnyTimes()
 
 	return mockIctx
 }
@@ -117,7 +116,7 @@ func TestStreamAllowedFiles(t *testing.T) {
 		ctx := context.Background()
 
 		// Pass "." to simulate running from CLI root.
-		stream := streamAllowedFiles(ctx, []string{"."}, []string{gitIgnoreFile}, getCustomGlobIgnoreRules(), getTestInvocationContext(t), &logger)
+		stream := streamAllowedFiles(ctx, []string{"."}, "", []string{gitIgnoreFile}, getCustomGlobIgnoreRules(), getTestInvocationContext(t), &logger)
 		results := collectStream(stream, ".")
 
 		// Assert
@@ -153,7 +152,7 @@ func TestStreamAllowedFiles(t *testing.T) {
 
 		ctx := context.Background()
 
-		stream := streamAllowedFiles(ctx, []string{"."}, []string{gitIgnoreFile}, getCustomGlobIgnoreRules(), getTestInvocationContext(t), &logger)
+		stream := streamAllowedFiles(ctx, []string{"."}, "", []string{gitIgnoreFile}, getCustomGlobIgnoreRules(), getTestInvocationContext(t), &logger)
 		results := collectStream(stream, ".")
 
 		if len(results) != 1 || results[0] != "code.go" {
@@ -171,7 +170,7 @@ func TestStreamAllowedFiles(t *testing.T) {
 		dirB := setupTempDir(t, filesB)
 
 		ctx := context.Background()
-		stream := streamAllowedFiles(ctx, []string{dirA, dirB}, []string{gitIgnoreFile}, getCustomGlobIgnoreRules(), getTestInvocationContext(t), &logger)
+		stream := streamAllowedFiles(ctx, []string{dirA, dirB}, "", []string{gitIgnoreFile}, getCustomGlobIgnoreRules(), getTestInvocationContext(t), &logger)
 
 		// Collect results using Base name to ignore path prefix differences.
 		var results []string
@@ -207,7 +206,7 @@ func TestStreamAllowedFiles(t *testing.T) {
 		// Input: one directory and one specific file.
 		// Note: Absolute paths used here.
 		inputs := []string{dir1, rootFile}
-		stream := streamAllowedFiles(ctx, inputs, []string{gitIgnoreFile}, getCustomGlobIgnoreRules(), getTestInvocationContext(t), &logger)
+		stream := streamAllowedFiles(ctx, inputs, "", []string{gitIgnoreFile}, getCustomGlobIgnoreRules(), getTestInvocationContext(t), &logger)
 
 		var results []string
 		for p := range stream {
@@ -241,7 +240,7 @@ func TestStreamAllowedFiles(t *testing.T) {
 		fileB := filepath.Join(rootDir, "fileB.txt")
 
 		ctx := context.Background()
-		stream := streamAllowedFiles(ctx, []string{fileA, fileB}, nil, getCustomGlobIgnoreRules(), getTestInvocationContext(t), &logger)
+		stream := streamAllowedFiles(ctx, []string{fileA, fileB}, "", nil, getCustomGlobIgnoreRules(), getTestInvocationContext(t), &logger)
 
 		var results []string
 		for p := range stream {
@@ -269,7 +268,7 @@ func TestStreamAllowedFiles(t *testing.T) {
 		rootDir := setupTempDir(t, files)
 
 		ctx, cancel := context.WithCancel(context.Background())
-		stream := streamAllowedFiles(ctx, []string{rootDir}, []string{gitIgnoreFile}, getCustomGlobIgnoreRules(), getTestInvocationContext(t), &logger)
+		stream := streamAllowedFiles(ctx, []string{rootDir}, "", []string{gitIgnoreFile}, getCustomGlobIgnoreRules(), getTestInvocationContext(t), &logger)
 		cancel()
 
 		count := 0
@@ -307,7 +306,7 @@ func TestStreamAllowedFiles_Timeout(t *testing.T) {
 
 	logger := zerolog.Nop()
 	start := time.Now()
-	stream := streamAllowedFiles(ctx, []string{rootDir}, nil, getCustomGlobIgnoreRules(), getTestInvocationContext(t), &logger)
+	stream := streamAllowedFiles(ctx, []string{rootDir}, "", nil, getCustomGlobIgnoreRules(), getTestInvocationContext(t), &logger)
 
 	// Drain the channel
 	count := 0
@@ -350,7 +349,7 @@ func TestStreamAllowedFiles_usesTheInvocationContextFileFilter(t *testing.T) {
 	ictx.EXPECT().GetFileFilter(rootDir, gomock.Any()).Times(1).DoAndReturn(getFileFilterFunc(&logger, config))
 
 	var results []string
-	for p := range streamAllowedFiles(context.Background(), []string{rootDir}, []string{gitIgnoreFile}, getCustomGlobIgnoreRules(), ictx, &logger) {
+	for p := range streamAllowedFiles(context.Background(), []string{rootDir}, "", []string{gitIgnoreFile}, getCustomGlobIgnoreRules(), ictx, &logger) {
 		results = append(results, filepath.Base(p))
 	}
 
