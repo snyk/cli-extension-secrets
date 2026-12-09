@@ -410,3 +410,44 @@ func TestPipeline_withoutAnInvocationContext(t *testing.T) {
 		})
 	}
 }
+
+func TestPipeline_WithProjectRoot(t *testing.T) {
+	logger := zerolog.Nop()
+	outerDir := setupTempDir(t, map[string]string{
+		gitIgnoreFile:           "*.log\n",
+		"proj/" + gitIgnoreFile: "*.secret\n",
+		"proj/" + dotSnykFile:   "exclude:\n  secrets:\n    - '**/blocked.txt'\n",
+		"proj/sub/a.secret":     "secret",
+		"proj/sub/blocked.txt":  "blocked",
+		"proj/sub/keep.log":     "log",
+		"proj/sub/main.go":      "package main\n",
+	})
+
+	projRoot := filepath.Join(outerDir, "proj")
+	secretFile := filepath.Join(projRoot, "sub", "a.secret")
+	blockedFile := filepath.Join(projRoot, "sub", "blocked.txt")
+	logFile := filepath.Join(projRoot, "sub", "keep.log")
+	mainFile := filepath.Join(projRoot, "sub", "main.go")
+
+	t.Run("applies rules up to project root and ignores rules above it", func(t *testing.T) {
+		pipeline := NewPipeline(
+			WithLogger(&logger),
+			WithInvocationContext(getTestInvocationContext(t)),
+			WithProjectRoot(projRoot),
+		)
+
+		assert.Empty(t, chanToSlice(pipeline.Filter(t.Context(), []string{secretFile})))
+		assert.Empty(t, chanToSlice(pipeline.Filter(t.Context(), []string{blockedFile})))
+		assert.Equal(t, []string{logFile}, chanToSlice(pipeline.Filter(t.Context(), []string{logFile})))
+		assert.Equal(t, []string{mainFile}, chanToSlice(pipeline.Filter(t.Context(), []string{mainFile})))
+	})
+
+	t.Run("without project root in a non-git project ancestor rules above file folder do not apply", func(t *testing.T) {
+		pipeline := NewPipeline(
+			WithLogger(&logger),
+			WithInvocationContext(getTestInvocationContext(t)),
+		)
+
+		assert.Equal(t, []string{secretFile}, chanToSlice(pipeline.Filter(t.Context(), []string{secretFile})))
+	})
+}
