@@ -433,18 +433,24 @@ func retrieveProjectID(testResult testapi.TestResult, logger *zerolog.Logger) *u
 func (c *Command) uploadBundlePath(ctx context.Context, bundlePath string) (string, error) {
 	instrumentation := cmdctx.Instrumentation(ctx)
 
-	pathsChan := make(chan string, 1)
+	pathsChan := make(chan string, 2) //nolint:mnd // The bundle and, optionally, the .snyk file.
 	// The upload client opens each path from the filesystem and makes it relative to rootPath, so it must be the full path.
 	pathsChan <- bundlePath
+	// A .snyk file copied next to the bundle travels with it so that the exclusions can be applied to the history scan.
+	dotSnykPath := filepath.Join(filepath.Dir(bundlePath), dotSnykFileName)
+	if _, statErr := os.Stat(dotSnykPath); statErr == nil {
+		pathsChan <- dotSnykPath
+	}
 	close(pathsChan)
 
 	uploadStartTime := time.Now()
 	uploadResult, err := c.Clients.HistoryFileUpload.CreateRevisionFromChan(ctx, pathsChan, filepath.Dir(bundlePath))
 
-	// The bundle is the only file sent, so when it is skipped nothing is uploaded and the upload client returns
-	// fileupload.ErrNoFilesProvided together with the skipped file and its reason.
+	// The scan is meaningless without the bundle, and it can be skipped while the upload still succeeds because the
+	// .snyk file went through. So check for a skipped bundle whenever the upload did not fail for another reason.
+	// When the bundle is the only file sent, the upload client returns fileupload.ErrNoFilesProvided instead.
 	bundleName := filepath.Base(bundlePath)
-	if errors.Is(err, fileupload.ErrNoFilesProvided) {
+	if err == nil || errors.Is(err, fileupload.ErrNoFilesProvided) {
 		if i := slices.IndexFunc(uploadResult.SkippedFiles, func(f fileupload.SkippedFile) bool {
 			return f.Path == bundleName || f.Path == bundlePath
 		}); i >= 0 {
@@ -460,6 +466,25 @@ func (c *Command) uploadBundlePath(ctx context.Context, bundlePath string) (stri
 	}
 
 	return uploadResult.RevisionID.String(), nil
+}
+
+// dotSnykFileName is the name of the Snyk policy file.
+const dotSnykFileName = ".snyk"
+
+// copyDotSnyk copies the .snyk file from the git root directory into destDir, if it exists.
+func (c *Command) copyDotSnyk(destDir string) error {
+	src := filepath.Join(c.GitRootDir, dotSnykFileName)
+	data, err := os.ReadFile(src) //nolint:gosec // Path is built from the git root directory.
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to read %s: %w", src, err)
+	}
+	if err := os.WriteFile(filepath.Join(destDir, dotSnykFileName), data, 0o600); err != nil { //nolint:gosec // destDir is the temp dir we created.
+		return fmt.Errorf("failed to write .snyk to %s: %w", destDir, err)
+	}
+	return nil
 }
 
 // RunGitHistoryWorkflow packages the repository's full git history and scans it.
@@ -497,6 +522,10 @@ func (c *Command) RunGitHistoryWorkflow(
 		}
 	}
 	c.Logger.Debug().Str("bundlePath", bundlePath).Msg("created git bundle")
+
+	if err := c.copyDotSnyk(workDir); err != nil {
+		c.Logger.Warn().Err(err).Msg("could not copy .snyk file, continuing without it")
+	}
 
 	// upload the bundle
 	revisionID, err := c.uploadBundlePath(ctx, bundlePath)
