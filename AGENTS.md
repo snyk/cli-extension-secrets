@@ -65,7 +65,7 @@ fails**: it reads `tools.go` and runs `npm clean-install`, and neither `tools.go
 Linting matches CI with:
 
 ```bash
-golangci-lint run ./...   # golangci-lint v2.11.3
+golangci-lint run ./...   # golangci-lint v2.15.0
 ```
 
 ## Conventions

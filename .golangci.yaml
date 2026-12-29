@@ -63,6 +63,10 @@ linters:
       check-type-assertions: true
     exhaustive:
       default-signifies-exhaustive: true
+    wrapcheck:
+      # Error catalog errors are user-facing and must be returned as-is; wrapping would hide the actionable message.
+      ignore-package-globs:
+        - github.com/snyk/error-catalog-golang-public/*
     goconst:
       ignore-calls: false
     gocritic:

@@ -362,3 +362,97 @@ func TestErrorFactory_NewHistoryBundleSkippedError(t *testing.T) {
 		assert.ErrorIs(t, catalogErr.Cause, reason)
 	})
 }
+
+func TestCommand_copyDotSnyk(t *testing.T) {
+	t.Run("copies the .snyk file from the git root", func(t *testing.T) {
+		gitRoot := t.TempDir()
+		destDir := t.TempDir()
+		content := []byte("exclude:\n  secrets:\n    - '*.fake'\n")
+		require.NoError(t, os.WriteFile(filepath.Join(gitRoot, ".snyk"), content, 0o600))
+
+		cmd := &Command{GitRootDir: gitRoot}
+		require.NoError(t, cmd.copyDotSnyk(destDir))
+
+		got, err := os.ReadFile(filepath.Join(destDir, ".snyk")) //nolint:gosec // Path is built from t.TempDir().
+		require.NoError(t, err)
+		assert.Equal(t, content, got)
+	})
+
+	t.Run("does nothing when there is no .snyk file", func(t *testing.T) {
+		destDir := t.TempDir()
+
+		cmd := &Command{GitRootDir: t.TempDir()}
+		require.NoError(t, cmd.copyDotSnyk(destDir))
+
+		assert.NoFileExists(t, filepath.Join(destDir, ".snyk"))
+	})
+
+	t.Run("returns an error when .snyk cannot be read", func(t *testing.T) {
+		gitRoot := t.TempDir()
+		// A directory named .snyk cannot be read as a file.
+		require.NoError(t, os.Mkdir(filepath.Join(gitRoot, ".snyk"), 0o700))
+
+		cmd := &Command{GitRootDir: gitRoot}
+		require.Error(t, cmd.copyDotSnyk(t.TempDir()))
+	})
+}
+
+func TestCommand_uploadBundlePath_IncludesDotSnyk(t *testing.T) {
+	workDir := t.TempDir()
+	bundlePath := filepath.Join(workDir, bundleFileName)
+	dotSnykPath := filepath.Join(workDir, ".snyk")
+	require.NoError(t, os.WriteFile(dotSnykPath, []byte("exclude:\n"), 0o600))
+
+	ctrl := gomock.NewController(t)
+	clients, _, cmd := setupTestCommand(t, ctrl)
+	clients.HistoryFileUpload = mockupload.NewMockClient(ctrl)
+
+	historyUploadClient(clients).EXPECT().
+		CreateRevisionFromChan(gomock.Any(), gomock.Any(), workDir).
+		DoAndReturn(func(_ context.Context, paths <-chan string, _ string) (fileupload.UploadResult, error) {
+			var got []string
+			for p := range paths {
+				got = append(got, p)
+			}
+			assert.Equal(t, []string{bundlePath, dotSnykPath}, got)
+			return fileupload.UploadResult{RevisionID: uuid.New()}, nil
+		})
+
+	_, err := cmd.uploadBundlePath(t.Context(), bundlePath)
+	require.NoError(t, err)
+}
+
+func TestCommand_uploadBundlePath_BundleSkippedWhileDotSnykUploaded(t *testing.T) {
+	workDir := t.TempDir()
+	bundlePath := filepath.Join(workDir, bundleFileName)
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, ".snyk"), []byte("exclude:\n"), 0o600))
+	skipReason := errors.New("file exceeds the maximum size")
+
+	ctrl := gomock.NewController(t)
+	clients, _, cmd := setupTestCommand(t, ctrl)
+	clients.HistoryFileUpload = mockupload.NewMockClient(ctrl)
+	historyUploadClient(clients).EXPECT().CreateRevisionFromChan(gomock.Any(), gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, paths <-chan string, _ string) (fileupload.UploadResult, error) {
+			for range paths { //nolint:revive // drain the channel
+			}
+			// The .snyk file is uploaded, so the client reports success even though the bundle was skipped.
+			return fileupload.UploadResult{
+				RevisionID:   uuid.New(),
+				SkippedFiles: []fileupload.SkippedFile{{Path: bundleFileName, Reason: skipReason}},
+			}, nil
+		})
+
+	inst := &fakeInstrumentation{}
+	ctx := cmdctx.WithInstrumentation(t.Context(), inst)
+
+	revision, err := cmd.uploadBundlePath(ctx, bundlePath)
+
+	require.Error(t, err)
+	assert.Empty(t, revision)
+	assert.Zero(t, inst.uploadTimeCalls)
+
+	catalogErr := requireCatalogError(t, err)
+	require.Error(t, catalogErr.Cause)
+	assert.ErrorIs(t, catalogErr.Cause, skipReason)
+	assert.Contains(t, catalogErr.Cause.Error(), "git history bundle")
+}
