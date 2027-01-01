@@ -58,6 +58,7 @@ func TestDefaultIgnoreGlobsFilterServiceOnlyPatterns(t *testing.T) {
 	stream := streamAllowedFiles(
 		context.Background(),
 		[]string{"."},
+		"",
 		nil,
 		getCustomGlobIgnoreRules(),
 		getTestInvocationContext(t),
@@ -96,6 +97,7 @@ func TestDefaultIgnoreGlobsExcludeCodeSignatureDirs(t *testing.T) {
 	stream := streamAllowedFiles(
 		context.Background(),
 		[]string{"."},
+		"",
 		nil,
 		getCustomGlobIgnoreRules(),
 		getTestInvocationContext(t),
@@ -138,6 +140,7 @@ func TestDefaultIgnoreGlobsExcludePpmAndLibFiles(t *testing.T) {
 	stream := streamAllowedFiles(
 		context.Background(),
 		[]string{"."},
+		"",
 		nil,
 		getCustomGlobIgnoreRules(),
 		getTestInvocationContext(t),

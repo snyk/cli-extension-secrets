@@ -38,6 +38,7 @@ type Pipeline struct {
 	customGlobPatterns []string
 	analytics          Analytics
 	invocationCtx      workflow.InvocationContext
+	projectRoot        string
 }
 
 // Option defines the functional option type.
@@ -105,11 +106,18 @@ func WithInvocationContext(invocationCtx workflow.InvocationContext) Option {
 	}
 }
 
+// WithProjectRoot sets the project root directory used to bound ancestor ignore-rule discovery for single-file inputs.
+func WithProjectRoot(projectRoot string) Option {
+	return func(p *Pipeline) {
+		p.projectRoot = projectRoot
+	}
+}
+
 // Filter processes the input channel through the configured filters concurrently.
 // It returns a new channel containing only the files that passed all filters.
 func (p *Pipeline) Filter(ctx context.Context, inputPaths []string) chan string {
 	filterStart := time.Now()
-	files := streamAllowedFiles(ctx, inputPaths, ignoreFiles, p.customGlobPatterns, p.invocationCtx, p.logger)
+	files := streamAllowedFiles(ctx, inputPaths, p.projectRoot, ignoreFiles, p.customGlobPatterns, p.invocationCtx, p.logger)
 
 	// Output channel buffer size matches concurrency for optimal flow
 	filteredFiles := make(chan string, p.concurrency)

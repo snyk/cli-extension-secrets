@@ -1,17 +1,12 @@
-//nolint:testpackage,usetesting // shares helpers with the other filefilter tests
+//nolint:testpackage // shares helpers with the other filefilter tests
 package filefilter
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/golang/mock/gomock"
 	"github.com/rs/zerolog"
-	"github.com/snyk/go-application-framework/pkg/configuration"
-	"github.com/snyk/go-application-framework/pkg/mocks"
-	"github.com/snyk/go-application-framework/pkg/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -24,14 +19,14 @@ func collect(ch chan string) []string {
 	return out
 }
 
-func streamFile(t *testing.T, inputPath string) []string {
+func streamFile(t *testing.T, projectRoot, inputPath string) []string {
 	t.Helper()
 	logger := zerolog.Nop()
-	return collect(streamAllowedFiles(context.Background(), []string{inputPath}, ignoreFiles, nil, getTestInvocationContext(t), &logger))
+	return collect(streamAllowedFiles(t.Context(), []string{inputPath}, projectRoot, ignoreFiles, nil, getTestInvocationContext(t), &logger))
 }
 
 // TestStreamAllowedFiles_fileInput covers single-file scans (onChange events): the rules of every
-// ancestor directory apply, and nothing else does.
+// ancestor directory up to the project root apply, and nothing else does.
 func TestStreamAllowedFiles_fileInput(t *testing.T) {
 	const (
 		dotSnykExcludeFile     = "exclude:\n  global:\n    - secret.txt\n"
@@ -101,7 +96,7 @@ func TestStreamAllowedFiles_fileInput(t *testing.T) {
 			inputFile: ".git/config",
 		},
 		{
-			name:      "without a git repository every ancestor is considered",
+			name:      "without a git repository every ancestor up to project root is considered",
 			files:     map[string]string{".gitignore": "*.log\n", "a/.gitignore": "", "a/b/.gitignore": "", "a/b/c/debug.log": "x"},
 			inputFile: "a/b/c/debug.log",
 		},
@@ -167,7 +162,7 @@ func TestStreamAllowedFiles_fileInput(t *testing.T) {
 			root := setupTempDir(t, tt.files)
 			inputPath := filepath.Join(root, tt.inputFile)
 
-			got := streamFile(t, inputPath)
+			got := streamFile(t, root, inputPath)
 
 			if tt.wantFile {
 				assert.Equal(t, []string{inputPath}, got)
@@ -193,7 +188,7 @@ func TestStreamAllowedFiles_folderInput(t *testing.T) {
 		"other/nested/app-secrets.env":  "x",
 	})
 
-	got := collect(streamAllowedFiles(context.Background(), []string{root}, ignoreFiles, nil, getTestInvocationContext(t), &logger))
+	got := collect(streamAllowedFiles(t.Context(), []string{root}, "", ignoreFiles, nil, getTestInvocationContext(t), &logger))
 
 	assert.NotContains(t, got, filepath.Join(root, ".env"))
 	assert.NotContains(t, got, filepath.Join(root, "sub", ".env"))
@@ -208,15 +203,17 @@ func TestStreamAllowedFiles_folderInput(t *testing.T) {
 
 func TestStreamAllowedFiles_fileInputStopsAtGitRoot(t *testing.T) {
 	outer := setupTempDir(t, map[string]string{
-		".gitignore":        "main.go\n",
-		"repo/.git/HEAD":    "ref: refs/heads/main",
-		"repo/sub/main.go":  "x",
-		"repo/.gitignore":   "*.log\n",
-		"repo/sub/debug.go": "x",
+		".gitignore":         "main.go\n",
+		"repo/.git/HEAD":     "ref: refs/heads/main",
+		"repo/sub/main.go":   "x",
+		"repo/.gitignore":    "*.log\n",
+		"repo/sub/debug.log": "x",
 	})
 
-	assert.Equal(t, []string{filepath.Join(outer, "repo", "sub", "main.go")}, streamFile(t, filepath.Join(outer, "repo", "sub", "main.go")),
+	assert.Equal(t, []string{filepath.Join(outer, "repo", "sub", "main.go")}, streamFile(t, "", filepath.Join(outer, "repo", "sub", "main.go")),
 		"ignore files above the repository root must not apply")
+	assert.Empty(t, streamFile(t, "", filepath.Join(outer, "repo", "sub", "debug.log")),
+		"ignore files inside the repository root must still apply")
 }
 
 func TestStreamAllowedFiles_fileInputThroughDirectorySymlink(t *testing.T) {
@@ -230,49 +227,72 @@ func TestStreamAllowedFiles_fileInputThroughDirectorySymlink(t *testing.T) {
 		t.Skipf("symlinks are not supported: %v", err)
 	}
 
-	assert.Equal(t, []string{filepath.Join(alias, "main.go")}, streamFile(t, filepath.Join(alias, "main.go")))
-	assert.Empty(t, streamFile(t, filepath.Join(alias, "debug.log")))
+	assert.Equal(t, []string{filepath.Join(alias, "main.go")}, streamFile(t, "", filepath.Join(alias, "main.go")))
+	assert.Empty(t, streamFile(t, "", filepath.Join(alias, "debug.log")))
 }
 
 func TestStreamAllowedFiles_fileInputKeepsPathAsGiven(t *testing.T) {
 	root := setupTempDir(t, map[string]string{"main.go": "package main"})
 	t.Chdir(root)
 
-	assert.Equal(t, []string{"main.go"}, streamFile(t, "main.go"))
+	assert.Equal(t, []string{"main.go"}, streamFile(t, "", "main.go"))
 }
 
-// TestAncestorRulesMatchGAFRules guards the copied parsing against drifting from GAF: for each flag
-// combination, the rules read from the ancestors of a file must equal what GAF discovers by walking.
-func TestAncestorRulesMatchGAFRules(t *testing.T) {
-	logger := zerolog.Nop()
+func TestStreamAllowedFiles_symlinkFileInput(t *testing.T) {
 	root := setupTempDir(t, map[string]string{
-		".gitignore": "# comment\n.env\n/build/\n!keep.txt\n*.log\nweird (dir)/\ncost$\nfoo/**\n.\n",
-		".snyk": "exclude:\n  global:\n    - '**/secret.txt'\n    - old/*.go:\n        expires: 2000-01-01\n" +
-			"    - '/abs/ignored'\n  secrets:\n    - 'fixtures/**'\n  code:\n    - 'not-for-secrets'\n",
-		"sub/.gitignore": "/local.txt\nbuild\n",
-		"sub/.snyk":      "exclude:\n  global:\n    - nested.txt\n",
-		"sub/leaf/a.txt": "x",
+		"real.go":      "package main\n",
+		"subDir/in.go": "package sub\n",
 	})
-	leafDir := filepath.Join(root, "sub", "leaf")
+	outsideRoot := setupTempDir(t, map[string]string{
+		"outside.go": "package outside\n",
+	})
 
-	for _, tc := range []struct{ metacharacterFix, trackedFiles bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
-		config := configuration.NewWithOpts()
-		config.Set(utils.FF_FILE_FILTER_METACHARACTER_FIX, tc.metacharacterFix)
-		config.Set(utils.FF_GITIGNORE_RESPECT_TRACKED_FILES, tc.trackedFiles)
+	realFile := filepath.Join(root, "real.go")
+	subDir := filepath.Join(root, "subDir")
+	outsideFile := filepath.Join(outsideRoot, "outside.go")
 
-		ictx := mocks.NewMockInvocationContext(gomock.NewController(t))
-		ictx.EXPECT().GetConfiguration().Return(config).AnyTimes()
+	liveLink := filepath.Join(root, "link.go")
+	brokenLink := filepath.Join(root, "broken.go")
+	dirLink := filepath.Join(root, "dirLink")
+	outsideLink := filepath.Join(root, "outside_link.go")
 
-		// The walk starts at the top, so it also sees ignore files below leafDir; there are none here.
-		gafFilter := utils.NewFileFilter(root, &logger, utils.WithConfig(config), utils.WithDotSnykSections(dotSnykSections))
-		want, err := gafFilter.GetRules(ignoreFiles)
-		require.NoError(t, err)
+	require.NoError(t, os.Symlink(realFile, liveLink))
+	require.NoError(t, os.Symlink(filepath.Join(root, "missing.go"), brokenLink))
+	require.NoError(t, os.Symlink(subDir, dirLink))
+	require.NoError(t, os.Symlink(outsideFile, outsideLink))
 
-		_, files := ancestorIgnoreFiles(leafDir, ignoreFiles)
-		got, err := newRuleParser(ictx, &logger).parseFiles(files)
-		require.NoError(t, err)
+	t.Run("streamAllowedFiles rejects live symlink", func(t *testing.T) {
+		assert.Empty(t, streamFile(t, "", liveLink))
+		assert.Empty(t, streamFile(t, root, liveLink))
+	})
 
-		assert.Equal(t, want, append([]string{defaultGitRule}, got...),
-			"metacharacterFix=%v trackedFiles=%v", tc.metacharacterFix, tc.trackedFiles)
-	}
+	t.Run("streamAllowedFiles rejects broken symlink", func(t *testing.T) {
+		assert.Empty(t, streamFile(t, "", brokenLink))
+		assert.Empty(t, streamFile(t, root, brokenLink))
+	})
+
+	t.Run("streamAllowedFiles rejects direct directory symlink", func(t *testing.T) {
+		assert.Empty(t, streamFile(t, "", dirLink))
+		assert.Empty(t, streamFile(t, root, dirLink))
+	})
+
+	t.Run("streamAllowedFiles rejects symlink targeting file outside root", func(t *testing.T) {
+		assert.Empty(t, streamFile(t, "", outsideLink))
+		assert.Empty(t, streamFile(t, root, outsideLink))
+	})
+
+	t.Run("Pipeline.Filter rejects symlinks while allowing regular file", func(t *testing.T) {
+		logger := zerolog.Nop()
+		pipeline := NewPipeline(
+			WithLogger(&logger),
+			WithInvocationContext(getTestInvocationContext(t)),
+			WithProjectRoot(root),
+		)
+
+		assert.Empty(t, collect(pipeline.Filter(t.Context(), []string{liveLink})))
+		assert.Empty(t, collect(pipeline.Filter(t.Context(), []string{brokenLink})))
+		assert.Empty(t, collect(pipeline.Filter(t.Context(), []string{dirLink})))
+		assert.Empty(t, collect(pipeline.Filter(t.Context(), []string{outsideLink})))
+		assert.Equal(t, []string{realFile}, collect(pipeline.Filter(t.Context(), []string{realFile})))
+	})
 }
